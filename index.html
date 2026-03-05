@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Knowledge Graph Architecture — ClaudePractice</title>
+<style>
+  /* ── Reset & Base ───────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    /* Narrative-Visual palette (NYT-inspired) + Gestalt categorical */
+    --bg: #FAFAF8;
+    --text-primary: #1A1A1A;
+    --text-secondary: #555555;
+    --text-muted: #999999;
+    --border-subtle: #E5E5E2;
+
+    /* Layer colors — each stage of the pipeline */
+    --source: #2A9D8F;       /* teal — primary authority */
+    --source-bg: #E8F5F3;
+    --parser: #D4922A;        /* amber — transformation */
+    --parser-bg: #FDF3E4;
+    --store: #4A7EC2;         /* blue — storage */
+    --store-bg: #E8EFF8;
+    --api: #8B6CC1;           /* purple — convenience API */
+    --api-bg: #F0EBF7;
+    --consumer: #C45B5B;      /* rose — downstream */
+    --consumer-bg: #FAEAEA;
+    --fallback: #6B7B8D;      /* slate — fallback paths */
+    --fallback-bg: #EEF0F2;
+
+    --font-serif: Georgia, 'Merriweather', 'Source Serif Pro', serif;
+    --font-sans: 'DM Sans', 'Source Sans Pro', -apple-system, system-ui, sans-serif;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: var(--font-serif);
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Hero Section ───────────────────────────────────── */
+  .hero {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 3rem 2rem;
+    background: linear-gradient(180deg, #0F1419 0%, #1A2332 100%);
+    color: #F0F0ED;
+    position: relative;
+  }
+
+  .hero-label {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: rgba(255,255,255,0.4);
+    margin-bottom: 2rem;
+  }
+
+  .hero h1 {
+    font-size: clamp(2rem, 5vw, 3.5rem);
+    font-weight: 300;
+    line-height: 1.2;
+    max-width: 680px;
+    margin-bottom: 2.5rem;
+  }
+
+  .hero h1 strong {
+    font-weight: 600;
+    color: #E8C547;
+  }
+
+  .hero-stats {
+    display: flex;
+    gap: 3rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 3rem;
+  }
+
+  .hero-stat {
+    text-align: center;
+  }
+
+  .hero-stat .number {
+    font-size: clamp(2.5rem, 6vw, 4rem);
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    display: block;
+    line-height: 1;
+  }
+
+  .hero-stat .number.gold { color: #E8C547; }
+  .hero-stat .number.teal { color: #5BC8BA; }
+  .hero-stat .number.blue { color: #7EB3E8; }
+
+  .hero-stat .label {
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    color: rgba(255,255,255,0.5);
+    margin-top: 0.5rem;
+    display: block;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  .hero-insight {
+    font-size: 1.1rem;
+    color: rgba(255,255,255,0.6);
+    max-width: 500px;
+    font-style: italic;
+  }
+
+  .scroll-hint {
+    position: absolute;
+    bottom: 2rem;
+    font-family: var(--font-sans);
+    font-size: 0.7rem;
+    color: rgba(255,255,255,0.25);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 0.25; }
+    50% { opacity: 0.5; }
+  }
+
+  /* ── Content Sections ───────────────────────────────── */
+  .content {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 0 2rem;
+  }
+
+  section {
+    padding: 5rem 0;
+  }
+
+  section + section {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .section-label {
+    font-family: var(--font-sans);
+    font-size: 0.7rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 0.75rem;
+  }
+
+  .section-title {
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.3;
+    margin-bottom: 1rem;
+  }
+
+  .section-desc {
+    color: var(--text-secondary);
+    font-size: 1rem;
+    max-width: 600px;
+    margin-bottom: 2.5rem;
+  }
+
+  /* ── Architecture Diagram ───────────────────────────── */
+  .arch-flow {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    position: relative;
+  }
+
+  /* Vertical connector line */
+  .arch-flow::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: linear-gradient(180deg,
+      var(--source) 0%,
+      var(--parser) 25%,
+      var(--store) 50%,
+      var(--api) 75%,
+      var(--consumer) 100%
+    );
+    opacity: 0.2;
+    z-index: 0;
+  }
+
+  .arch-layer {
+    position: relative;
+    z-index: 1;
+  }
+
+  .layer-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+
+  .layer-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .layer-name {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .layer-cards {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .layer-cards.cols-2 { grid-template-columns: 1fr 1fr; }
+  .layer-cards.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+
+  .card {
+    padding: 1.25rem 1.5rem;
+    border-radius: 8px;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    cursor: default;
+    position: relative;
+  }
+
+  .card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+  }
+
+  .card-title {
+    font-family: var(--font-sans);
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+  }
+
+  .card-file {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 0.7rem;
+    opacity: 0.6;
+    margin-bottom: 0.5rem;
+    word-break: break-all;
+  }
+
+  .card-detail {
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .card-detail code {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 0.72rem;
+    background: rgba(0,0,0,0.04);
+    padding: 0.1em 0.35em;
+    border-radius: 3px;
+  }
+
+  .card-stat {
+    font-family: var(--font-sans);
+    font-size: 1.4rem;
+    font-weight: 300;
+    margin-top: 0.5rem;
+    letter-spacing: -0.02em;
+  }
+
+  /* Color themes for cards */
+  .card.source   { background: var(--source-bg); }
+  .card.parser   { background: var(--parser-bg); }
+  .card.store    { background: var(--store-bg); }
+  .card.api      { background: var(--api-bg); }
+  .card.consumer { background: var(--consumer-bg); }
+  .card.fallback { background: var(--fallback-bg); }
+
+  .card.source .card-title   { color: var(--source); }
+  .card.parser .card-title   { color: var(--parser); }
+  .card.store .card-title    { color: var(--store); }
+  .card.api .card-title      { color: var(--api); }
+  .card.consumer .card-title { color: var(--consumer); }
+  .card.fallback .card-title { color: var(--fallback); }
+
+  .card.source .card-stat   { color: var(--source); }
+  .card.parser .card-stat   { color: var(--parser); }
+  .card.store .card-stat    { color: var(--store); }
+  .card.api .card-stat      { color: var(--api); }
+  .card.consumer .card-stat { color: var(--consumer); }
+
+  /* ── Flow Arrow Between Layers ──────────────────────── */
+  .flow-arrow {
+    text-align: center;
+    padding: 0.5rem 0;
+    position: relative;
+    z-index: 1;
+  }
+
+  .flow-arrow svg {
+    opacity: 0.3;
+  }
+
+  .flow-label {
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    font-style: italic;
+    margin-top: 0.15rem;
+  }
+
+  /* ── Climax: The API Layer ──────────────────────────── */
+  .climax-section {
+    background: linear-gradient(180deg, #FAF8F5 0%, #F3F0EB 100%);
+    padding: 4rem 0;
+    margin: 0 -2rem;
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+
+  .api-hero {
+    text-align: center;
+    margin-bottom: 3rem;
+  }
+
+  .api-hero h3 {
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: var(--api);
+    margin-bottom: 0.5rem;
+  }
+
+  .api-hero p {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    max-width: 520px;
+    margin: 0 auto;
+  }
+
+  .api-functions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 1rem;
+    margin-bottom: 2rem;
+  }
+
+  .api-fn {
+    background: white;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem;
+    border-left: 3px solid var(--api);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .api-fn:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.06);
+  }
+
+  .api-fn-name {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--api);
+    margin-bottom: 0.25rem;
+  }
+
+  .api-fn-sig {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 0.65rem;
+    color: var(--text-muted);
+    margin-bottom: 0.5rem;
+  }
+
+  .api-fn-desc {
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+
+  .fallback-banner {
+    text-align: center;
+    padding: 1.5rem;
+    background: white;
+    border-radius: 8px;
+    border: 1px dashed var(--fallback);
+  }
+
+  .fallback-banner .fb-title {
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--fallback);
+    margin-bottom: 0.35rem;
+  }
+
+  .fallback-banner .fb-desc {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  .fallback-banner code {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 0.68rem;
+    background: var(--fallback-bg);
+    padding: 0.1em 0.35em;
+    border-radius: 3px;
+  }
+
+  /* ── Annotation callouts ────────────────────────────── */
+  .annotation {
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-style: italic;
+    color: var(--text-muted);
+    padding-left: 1.25rem;
+    border-left: 2px solid var(--border-subtle);
+    margin-top: 1rem;
+    line-height: 1.6;
+  }
+
+  /* ── Resolution / Footer ────────────────────────────── */
+  .resolution {
+    padding: 3rem 0 4rem;
+  }
+
+  .key-takeaways {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-top: 1.5rem;
+  }
+
+  .key-takeaways li {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+    font-family: var(--font-sans);
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .takeaway-num {
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--text-primary);
+    flex-shrink: 0;
+    width: 1.5rem;
+    text-align: right;
+    opacity: 0.3;
+  }
+
+  .source-note {
+    font-family: var(--font-sans);
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    margin-top: 3rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  /* ── Responsive ─────────────────────────────────────── */
+  @media (max-width: 640px) {
+    .layer-cards.cols-2,
+    .layer-cards.cols-3 { grid-template-columns: 1fr; }
+    .hero-stats { gap: 1.5rem; }
+    .api-functions { grid-template-columns: 1fr; }
+  }
+
+  /* ── Scroll animations ──────────────────────────────── */
+  .fade-in {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 0.6s ease, transform 0.6s ease;
+  }
+
+  .fade-in.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════
+     ACT 1: THE HOOK
+     ═══════════════════════════════════════════════════════ -->
+<div class="hero">
+  <div class="hero-label">ClaudePractice Knowledge Engine</div>
+  <h1>The entire US federal tax code, <strong>structured as a graph</strong></h1>
+
+  <div class="hero-stats">
+    <div class="hero-stat">
+      <span class="number gold">75,799</span>
+      <span class="label">Nodes</span>
+    </div>
+    <div class="hero-stat">
+      <span class="number teal">108,628</span>
+      <span class="label">Edges</span>
+    </div>
+    <div class="hero-stat">
+      <span class="number blue">7</span>
+      <span class="label">Node Types</span>
+    </div>
+  </div>
+
+  <p class="hero-insight">
+    One graph query now replaces file lookups, regex parsing,<br>
+    and JSON scanning across the entire codebase.
+  </p>
+
+  <div class="scroll-hint">Scroll to explore the architecture</div>
+</div>
+
+<div class="content">
+
+<!-- ═══════════════════════════════════════════════════════
+     ACT 2: THE BUILD — Data Sources
+     ═══════════════════════════════════════════════════════ -->
+<section class="fade-in">
+  <div class="section-label">Layer 1 &mdash; Primary Authority</div>
+  <div class="section-title">Authoritative Sources</div>
+  <p class="section-desc">
+    Two official government data sources feed the graph.
+    The statute text comes from OLRC; regulations from eCFR.
+  </p>
+
+  <div class="arch-flow">
+    <div class="arch-layer">
+      <div class="layer-header">
+        <div class="layer-dot" style="background: var(--source)"></div>
+        <div class="layer-name" style="color: var(--source)">Sources</div>
+      </div>
+      <div class="layer-cards cols-2">
+        <div class="card source">
+          <div class="card-title">USLM XML</div>
+          <div class="card-file">corpus_v2/raw/usc26.xml (54 MB)</div>
+          <div class="card-detail">
+            Title 26 in structured XML from the Office of Law Revision Counsel.
+            Hierarchy tags: section / subsection / paragraph / subparagraph / clause.
+          </div>
+          <div class="card-stat">1,898 sections</div>
+        </div>
+        <div class="card source">
+          <div class="card-title">eCFR JSON</div>
+          <div class="card-file">corpus_v2/ecfr/*.json (1,164 files)</div>
+          <div class="card-detail">
+            Title 26 Treasury Regulations via the eCFR API.
+            Each file contains one regulation section with structured paragraphs.
+          </div>
+          <div class="card-stat">1,164 regulations</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="flow-arrow">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+      <div class="flow-label">parsed by Python scripts</div>
+    </div>
+
+    <!-- Parsers -->
+    <div class="arch-layer">
+      <div class="layer-header">
+        <div class="layer-dot" style="background: var(--parser)"></div>
+        <div class="layer-name" style="color: var(--parser)">Parsers</div>
+      </div>
+      <div class="layer-cards cols-3">
+        <div class="card parser">
+          <div class="card-title">IRC Parser</div>
+          <div class="card-file">scripts/build_irc_graph.py</div>
+          <div class="card-detail">
+            Extracts sections, provisions (subsection&ndash;subclause), defined terms, amendments, and cross-references from USLM XML.
+          </div>
+        </div>
+        <div class="card parser">
+          <div class="card-title">Reg Parser</div>
+          <div class="card-file">scripts/build_reg_graph.py</div>
+          <div class="card-detail">
+            Extracts regulations, reg provisions, GOVERNS relationships, and inter-reg references from eCFR JSON.
+          </div>
+        </div>
+        <div class="card parser">
+          <div class="card-title">Entity Parser</div>
+          <div class="card-file">scripts/build_entity_graph.py</div>
+          <div class="card-detail">
+            Defines 8 entity types (C-Corp, CFC, PFIC, etc.) and creates APPLIES_TO, EXCEPTION_TO, COORDINATES_WITH edges.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="flow-arrow">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+      <div class="flow-label">written to versionable JSON intermediates</div>
+    </div>
+
+    <!-- Intermediate JSON -->
+    <div class="arch-layer">
+      <div class="layer-header">
+        <div class="layer-dot" style="background: var(--parser)"></div>
+        <div class="layer-name" style="color: var(--parser)">Intermediates</div>
+      </div>
+      <div class="layer-cards cols-2">
+        <div class="card parser">
+          <div class="card-title">Node Files</div>
+          <div class="card-file">graph_data/*_nodes.json</div>
+          <div class="card-detail">
+            <code>irc_graph_nodes.json</code> (45 MB)
+            &middot; <code>reg_graph_nodes.json</code> (3.6 MB)
+            &middot; <code>entity_graph_nodes.json</code>
+          </div>
+        </div>
+        <div class="card parser">
+          <div class="card-title">Edge Files</div>
+          <div class="card-file">graph_data/*_edges.json</div>
+          <div class="card-detail">
+            <code>irc_graph_edges.json</code> (8.8 MB)
+            &middot; <code>reg_graph_edges.json</code> (2.3 MB)
+            &middot; <code>entity_graph_edges.json</code>
+          </div>
+        </div>
+      </div>
+      <div class="annotation">
+        Git-trackable snapshots. If Neo4j is rebuilt from scratch, these files are the source of truth.
+      </div>
+    </div>
+
+    <div class="flow-arrow">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+      <div class="flow-label">loaded via ETL stages 20&ndash;31</div>
+    </div>
+
+    <!-- Neo4j -->
+    <div class="arch-layer">
+      <div class="layer-header">
+        <div class="layer-dot" style="background: var(--store)"></div>
+        <div class="layer-name" style="color: var(--store)">Graph Database</div>
+      </div>
+      <div class="layer-cards">
+        <div class="card store" style="text-align: center; padding: 2rem;">
+          <div class="card-title" style="font-size: 1.1rem;">Neo4j Community 5.26.2</div>
+          <div class="card-file">bolt://localhost:7687</div>
+          <div style="display: flex; justify-content: center; gap: 2.5rem; margin-top: 1.25rem; flex-wrap: wrap;">
+            <div>
+              <div class="card-stat">55,306</div>
+              <div class="card-detail">IRC Provisions</div>
+            </div>
+            <div>
+              <div class="card-stat">13,273</div>
+              <div class="card-detail">Reg Provisions</div>
+            </div>
+            <div>
+              <div class="card-stat">4,771</div>
+              <div class="card-detail">Defined Terms</div>
+            </div>
+            <div>
+              <div class="card-stat">645</div>
+              <div class="card-detail">Legislative Events</div>
+            </div>
+          </div>
+          <div style="display: flex; justify-content: center; gap: 1.5rem; margin-top: 1.5rem; flex-wrap: wrap;">
+            <div class="card-detail"><strong>8 edge types:</strong></div>
+            <div class="card-detail">CONTAINS &middot; REFERENCES &middot; DEFINES &middot; AMENDED_BY &middot; GOVERNS &middot; APPLIES_TO &middot; EXCEPTION_TO &middot; COORDINATES_WITH</div>
+          </div>
+          <div class="annotation" style="text-align: left; margin-top: 1.5rem; max-width: 600px; margin-left: auto; margin-right: auto;">
+            ETL is idempotent (MERGE throughout). <code>run_full_etl()</code> in <code>graph_etl.py</code> runs all 31 stages.
+            Schema: 12 uniqueness constraints, 2 fulltext indexes, 9 secondary indexes.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════
+     ACT 3: THE CLIMAX — The API Layer
+     ═══════════════════════════════════════════════════════ -->
+<section class="fade-in">
+  <div class="climax-section">
+    <div class="api-hero">
+      <div class="section-label">Layer 2 &mdash; The Integration Point</div>
+      <h3>graph_engine/client.py</h3>
+      <p>
+        The single module that downstream code imports.
+        Five functions, parameterized Cypher, graceful degradation.
+      </p>
+    </div>
+
+    <div class="api-functions">
+      <div class="api-fn">
+        <div class="api-fn-name">section_exists()</div>
+        <div class="api-fn-sig">(section_number, authority_type) &rarr; bool | None</div>
+        <div class="api-fn-desc">
+          Does this IRC section or Treasury Reg exist in the graph?
+          Returns <code>None</code> when Neo4j is down.
+        </div>
+      </div>
+      <div class="api-fn">
+        <div class="api-fn-name">subsection_exists()</div>
+        <div class="api-fn-sig">(section_number, subsection_path, authority_type) &rarr; bool | None</div>
+        <div class="api-fn-desc">
+          Provision-level check. Normalizes <code>(c)(1)(A)</code> to graph provision_id format automatically.
+        </div>
+      </div>
+      <div class="api-fn">
+        <div class="api-fn-name">get_section_text()</div>
+        <div class="api-fn-sig">(section_number, authority_type) &rarr; str | None</div>
+        <div class="api-fn-desc">
+          Returns section content (up to 2,000 chars for IRC).
+          Treasury Regs return title only &mdash; full text via eCFR fallback.
+        </div>
+      </div>
+      <div class="api-fn">
+        <div class="api-fn-name">get_provision_text()</div>
+        <div class="api-fn-sig">(section_number, subsection_path, authority_type) &rarr; str | None</div>
+        <div class="api-fn-desc">
+          Provision-level content (up to 1,000 chars for IRC provisions).
+        </div>
+      </div>
+      <div class="api-fn">
+        <div class="api-fn-name">is_repealed()</div>
+        <div class="api-fn-sig">(section_number) &rarr; bool | None</div>
+        <div class="api-fn-desc">
+          Checks IRC section status: repealed, transferred, or omitted.
+        </div>
+      </div>
+    </div>
+
+    <div class="fallback-banner">
+      <div class="fb-title">Graceful Degradation</div>
+      <div class="fb-desc">
+        Every function is wrapped with <code>@with_fallback(None)</code>.
+        When Neo4j is unreachable or a query fails, functions return <code>None</code> &mdash;
+        signaling callers to fall back to corpus_v2 JSON or Knowledge/index.json.
+        No downstream module hard-fails.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════
+     ACT 3 continued: Downstream Consumers
+     ═══════════════════════════════════════════════════════ -->
+<section class="fade-in">
+  <div class="section-label">Layer 3 &mdash; Consumers</div>
+  <div class="section-title">Downstream Modules</div>
+  <p class="section-desc">
+    Three module families consume the graph through client.py.
+    Each has its own fallback path when the graph is unavailable.
+  </p>
+
+  <div class="arch-flow">
+    <div class="arch-layer">
+      <div class="layer-cards cols-3">
+        <div class="card consumer">
+          <div class="card-title">Citation Validation</div>
+          <div class="card-file">validators/deterministic.py</div>
+          <div class="card-detail">
+            <code>check_citation_existence()</code> calls <code>section_exists()</code> and
+            <code>subsection_exists()</code> to verify IRC/Reg citations in taxonomy entries.
+          </div>
+          <div class="annotation" style="margin-top: 0.75rem; padding-left: 0.75rem; font-size: 0.68rem;">
+            Fallback: corpus_v2/irc/*.json + corpus_v2/ecfr/*.json
+          </div>
+        </div>
+        <div class="card consumer">
+          <div class="card-title">Source Resolution</div>
+          <div class="card-file">citation_verifier/resolver.py</div>
+          <div class="card-detail">
+            <code>_resolve_local()</code> calls <code>get_section_text()</code> to retrieve
+            statute text for citation verification.
+          </div>
+          <div class="annotation" style="margin-top: 0.75rem; padding-left: 0.75rem; font-size: 0.68rem;">
+            Fallback: Knowledge/index.json &rarr; file read &rarr; eCFR API
+          </div>
+        </div>
+        <div class="card consumer">
+          <div class="card-title">Graph Queries</div>
+          <div class="card-file">graph_engine/graph_queries.py</div>
+          <div class="card-detail">
+            16 query functions for traversal, search, hierarchy, amendments, and entity applicability.
+            Used by API routers and analysis scripts.
+          </div>
+          <div class="annotation" style="margin-top: 0.75rem; padding-left: 0.75rem; font-size: 0.68rem;">
+            No fallback &mdash; requires live Neo4j
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fallback paths -->
+    <div style="margin-top: 2rem;">
+      <div class="layer-header">
+        <div class="layer-dot" style="background: var(--fallback)"></div>
+        <div class="layer-name" style="color: var(--fallback)">Fallback Data Sources (when Neo4j is down)</div>
+      </div>
+      <div class="layer-cards cols-3">
+        <div class="card fallback">
+          <div class="card-title">corpus_v2</div>
+          <div class="card-file">layer2_pipeline/corpus_v2/</div>
+          <div class="card-detail">
+            Full-text IRC and eCFR chunks in JSON.
+            Used by deterministic.py when graph returns <code>None</code>.
+          </div>
+        </div>
+        <div class="card fallback">
+          <div class="card-title">Knowledge Index</div>
+          <div class="card-file">Knowledge/index.json</div>
+          <div class="card-detail">
+            File-path-based lookup for IRC sections and Treasury Regs.
+            Used by resolver.py when graph returns <code>None</code>.
+          </div>
+        </div>
+        <div class="card fallback">
+          <div class="card-title">eCFR API</div>
+          <div class="card-file">ecfr.gov/api/versioner/v1</div>
+          <div class="card-detail">
+            Live API fetch as last resort when both graph and local files miss.
+            Results cached to <code>Knowledge/_cache/</code>.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════
+     ACT 4: THE RESOLUTION
+     ═══════════════════════════════════════════════════════ -->
+<section class="resolution fade-in">
+  <div class="section-label">Summary</div>
+  <div class="section-title">Key Takeaways</div>
+
+  <ul class="key-takeaways">
+    <li>
+      <span class="takeaway-num">1</span>
+      <span><strong>Graph is the primary lookup.</strong> IRC section existence, subsection existence, and text retrieval all go through Neo4j first. File-based lookups are now fallbacks only.</span>
+    </li>
+    <li>
+      <span class="takeaway-num">2</span>
+      <span><strong>Zero hard failures.</strong> Every client.py function returns <code>None</code> when Neo4j is unavailable. Callers detect <code>None</code> and fall back to corpus_v2 or Knowledge/index.json transparently.</span>
+    </li>
+    <li>
+      <span class="takeaway-num">3</span>
+      <span><strong>Idempotent ETL.</strong> All 31 stages use MERGE. The graph can be rebuilt from JSON intermediates at any time without data loss or duplication.</span>
+    </li>
+    <li>
+      <span class="takeaway-num">4</span>
+      <span><strong>One module to import.</strong> Downstream code imports <code>from graph_engine.client import section_exists</code> &mdash; never writes raw Cypher.</span>
+    </li>
+    <li>
+      <span class="takeaway-num">5</span>
+      <span><strong>Provision-level granularity.</strong> The graph stores 55,306 IRC provisions down to the subclause level. Subsection checks like <code>(c)(1)(A)</code> resolve directly to graph nodes.</span>
+    </li>
+  </ul>
+
+  <div class="source-note">
+    W45 Knowledge Engine (Phases 1&ndash;2) + W48 Codebase Integration (Phase 1)
+    &middot; Last updated 2026-03-04
+    &middot; Neo4j Community 5.26.2
+    &middot; USLM XML current through PL 119-73
+  </div>
+</section>
+
+</div><!-- .content -->
+
+<script>
+  // Intersection Observer for fade-in animations
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+      }
+    });
+  }, { threshold: 0.1 });
+
+  document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
+</script>
+
+</body>
+</html>
